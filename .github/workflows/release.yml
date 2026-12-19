@@ -1,0 +1,75 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+jobs:
+  test:
+    strategy:
+      fail-fast: true
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --all-targets
+
+  build:
+    needs: test
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          # smoke: the runner can execute this binary natively, so run it once.
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, asset: t3-thread-keeper-x86_64-pc-windows-msvc.exe, file: t3-thread-keeper.exe, smoke: true }
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl, asset: t3-thread-keeper-x86_64-unknown-linux-musl, file: t3-thread-keeper, smoke: true }
+          - { os: macos-latest, target: aarch64-apple-darwin, asset: t3-thread-keeper-aarch64-apple-darwin, file: t3-thread-keeper, smoke: true }
+          - { os: macos-latest, target: x86_64-apple-darwin, asset: t3-thread-keeper-x86_64-apple-darwin, file: t3-thread-keeper, smoke: false }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - if: matrix.target == 'x86_64-unknown-linux-musl'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - run: cargo build --release --locked --bin t3-thread-keeper --target ${{ matrix.target }}
+      - shell: bash
+        run: cp "target/${{ matrix.target }}/release/${{ matrix.file }}" "${{ matrix.asset }}"
+      # The shipped release binary must start, run a child and pass its exit
+      # code back. Tests only ran debug builds.
+      - if: matrix.smoke && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:T3RC_REAL_CLAUDE = $env:ComSpec
+          & "./${{ matrix.asset }}" /c exit 5
+          if ($LASTEXITCODE -ne 5) { throw "smoke test failed: exit $LASTEXITCODE" }
+          exit 0
+      - if: matrix.smoke && runner.os != 'Windows'
+        shell: bash
+        run: |
+          set +e
+          T3RC_REAL_CLAUDE=/bin/sh "./${{ matrix.asset }}" -c 'exit 5'
+          code=$?
+          test "$code" -eq 5 || { echo "smoke test failed: exit $code"; exit 1; }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: ${{ matrix.asset }}
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
