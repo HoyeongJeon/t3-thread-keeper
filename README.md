@@ -25,7 +25,7 @@ The program runs your own, unmodified `claude`. It does not read or store your l
 |---|---|
 | Windows 11 | In real use since December 2026 (T3 Code 0.1.15, Claude Code 2.1.351) |
 | WSL 2 (systemd) | Same |
-| macOS | In real use (Claude Code 2.1.351) |
+| macOS | Automated tests pass; keeping sessions after T3 quits has not been confirmed in real use yet |
 | Linux without WSL | Automated tests pass; not tried in real use |
 
 ## Install or update
