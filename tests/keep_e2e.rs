@@ -668,3 +668,92 @@ fn keeper_outlives_t3s_systemd_scope() {
     assert!(alive(keeper), "keeper died with T3's scope\nlog:\n{}", sb.log_text());
     assert!(alive(pids[0]), "claude died with T3's scope\nlog:\n{}", sb.log_text());
 }
+
+/// Whether `pid` was started with `entry` (`NAME=value`) in its environment,
+/// read the way T3 reads it.
+#[cfg(unix)]
+fn started_with_env(pid: u32, entry: &str) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        let env = fs::read(format!("/proc/{pid}/environ")).unwrap_or_default();
+        env.split(|b| *b == 0).any(|e| e == entry.as_bytes())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let out = std::process::Command::new("ps").args(["-E", "-ww", "-o", "command=", "-p", &pid.to_string()]).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).split_whitespace().any(|w| w == entry)
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn keeper_outlives_t3s_marker_sweep() {
+    // Without a systemd scope (macOS, some Linux) T3 marks each claude's
+    // environment and, when it lets go, SIGKILLs every process that has the
+    // mark, wherever it sits in the process tree.
+    let sb = Sandbox::new();
+    let mark = "T3CODE_CLAUDE_CLI=0f0f-test";
+    let (mut live, pids) = started_live(
+        &sb,
+        RESUME_ARGS,
+        &[("FAKE_IGNORE_EOF", "1"), ("FAKE_TICK_MS", "100"), ("T3CODE_CLAUDE_CLI", "0f0f-test")],
+    );
+    assert!(sb.wait_state(SESSION, "cse", "cse_fake", SECS(10)), "{:?}", sb.state(SESSION));
+    let keeper: u32 = sb.state_field(SESSION, "keeper_pid").unwrap().parse().unwrap();
+    assert!(started_with_env(live.child.id(), mark), "the check cannot see the mark on the wrapper");
+    t3_kill(&live.child);
+    assert!(live.wait(SECS(2)).is_some(), "wrapper still running after T3 killed it");
+    for pid in [keeper, pids[0]] {
+        if started_with_env(pid, mark) {
+            unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+        }
+    }
+    std::thread::sleep(SECS(2));
+    assert!(alive(keeper), "the keeper carries T3's mark and was swept");
+    assert!(alive(pids[0]), "claude carries T3's mark and was swept");
+    assert!(sb.wait_state(SESSION, "phase", "kept", SECS(5)), "{:?}", sb.state(SESSION));
+}
+
+#[cfg(unix)]
+#[test]
+fn keeper_is_never_seen_below_the_wrapper() {
+    // T3 also lists the wrapper's descendants about once a second and kills
+    // whatever it ever saw there. The launcher is slowed down so that a
+    // keeper started directly by it would be seen.
+    let sb = Sandbox::new();
+    let live = Live::start(sb.command_t3(RESUME_ARGS, &[("T3RC_LAUNCHER_LINGER_MS", "500")]));
+    let wrapper = live.child.id();
+    let mut seen = std::collections::HashSet::new();
+    let until = std::time::Instant::now() + SECS(10);
+    let mut attached = None;
+    while std::time::Instant::now() < until && attached.is_none_or(|t: std::time::Instant| t.elapsed() < Duration::from_millis(700)) {
+        let out = std::process::Command::new("ps").args(["-A", "-o", "pid=,ppid="]).output().unwrap();
+        let parents: std::collections::HashMap<u32, u32> = String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter_map(|l| {
+                let mut w = l.split_whitespace().map(|x| x.parse().ok());
+                Some((w.next()??, w.next()??))
+            })
+            .collect();
+        for &pid in parents.keys() {
+            let mut p = pid;
+            while let Some(&up) = parents.get(&p) {
+                if up == wrapper {
+                    seen.insert(pid);
+                    break;
+                }
+                if up <= 1 || up == p {
+                    break;
+                }
+                p = up;
+            }
+        }
+        if attached.is_none() && sb.state_field(SESSION, "phase").as_deref() == Some("attached") {
+            attached = Some(std::time::Instant::now());
+        }
+    }
+    assert!(attached.is_some(), "never attached\nlog:\n{}", sb.log_text());
+    assert!(!seen.is_empty(), "the check never saw the launcher, so it proves nothing");
+    let keeper: u32 = sb.state_field(SESSION, "keeper_pid").unwrap().parse().unwrap();
+    assert!(!seen.contains(&keeper), "the keeper was visible below the wrapper");
+}

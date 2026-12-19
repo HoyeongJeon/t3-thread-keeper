@@ -140,6 +140,13 @@ pub fn spawn_keeper(exe: &Path) -> io::Result<Child> {
     spawn(base | CREATE_BREAKAWAY_FROM_JOB).or_else(|_| spawn(base))
 }
 
+/// Windows needs no second launcher; see the Unix version.
+pub fn spawn_from_launcher(exe: &Path) -> io::Result<Child> {
+    spawn_keeper(exe)
+}
+
+pub fn wait_until_orphaned(_limit: std::time::Duration) {}
+
 pub fn kill_pid(pid: u32) {
     use windows_sys::Win32::Foundation::CloseHandle;
     use windows_sys::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};

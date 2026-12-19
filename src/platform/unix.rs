@@ -83,8 +83,39 @@ pub fn close_inherited_fds() {
     }
 }
 
+/// Where it has no systemd scope to stop (macOS, some Linux), T3 marks each
+/// claude with this variable and, when it lets go, SIGKILLs every process
+/// that carries it. A kept session must not inherit it.
+const T3_SWEEP_MARK: &str = "T3CODE_CLAUDE_CLI";
+
 pub fn spawn_launcher(exe: &Path) -> io::Result<Child> {
-    Command::new(exe).arg("--t3rc-launch").stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()
+    Command::new(exe)
+        .arg("--t3rc-launch")
+        .env_remove(T3_SWEEP_MARK)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+}
+
+/// What the launcher starts: the second launcher, told whose exit to wait for.
+pub fn spawn_from_launcher(exe: &Path) -> io::Result<Child> {
+    Command::new(exe)
+        .arg("--t3rc-launch-detached")
+        .arg(std::process::id().to_string())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+}
+
+/// Waits until the launcher named in our arguments is no longer our parent.
+pub fn wait_until_orphaned(limit: Duration) {
+    let launcher = std::env::args().nth(2).and_then(|a| a.parse::<i32>().ok());
+    let until = std::time::Instant::now() + limit;
+    while Some(unsafe { libc::getppid() }) == launcher && std::time::Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(2));
+    }
 }
 
 /// A new session (setsid) takes the keeper out of the wrapper's process group,

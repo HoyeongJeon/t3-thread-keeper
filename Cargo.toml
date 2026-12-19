@@ -1,6 +1,6 @@
 [package]
 name = "t3-thread-keeper"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2021"
 description = "Turns on Claude Code Remote Control for T3 Code threads"
 license = "MIT"

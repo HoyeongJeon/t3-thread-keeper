@@ -29,6 +29,7 @@ fn main() {
     match std::env::args_os().nth(1) {
         Some(a) if a == "--t3rc-watchdog" => std::process::exit(platform::watchdog_main()),
         Some(a) if a == "--t3rc-launch" => std::process::exit(keep::launch::launcher_main()),
+        Some(a) if a == "--t3rc-launch-detached" => std::process::exit(keep::launch::detached_launcher_main()),
         Some(a) if a == "--t3rc-keeper" => std::process::exit(keep::keeper::keeper_main()),
         Some(a) if a == "--t3rc-list" => std::process::exit(keep::cli::list_main(&exe_paths().1)),
         Some(a) if a == "--t3rc-stop" => {

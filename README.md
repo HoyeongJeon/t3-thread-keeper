@@ -83,9 +83,9 @@ The program looks for the real Claude in this order: the `T3RC_REAL_CLAUDE` vari
 
 T3 starts Claude Code in stream-json mode, where the `remoteControlAtStartup` setting has no effect. Claude Code does accept a `remote_control` control request there, but T3 never sends it. This program starts the real Claude, waits for T3's `initialize` to be answered, sends that one request and hides the reply from T3.
 
-- **Keeper.** Each thread's Claude belongs to a small background process (the same binary, `--t3rc-keeper`) that runs outside T3's process tree. T3 talks to it over a connection on 127.0.0.1 that is protected by a token. On Linux with systemd the keeper also moves to its own scope, because T3 stops the whole scope it started Claude in.
+- **Keeper.** Each thread's Claude belongs to a small background process (the same binary, `--t3rc-keeper`) that runs outside T3's process tree. T3 talks to it over a connection on 127.0.0.1 that is protected by a token. T3 also cleans up after each Claude, and the keeper stays out of that on purpose. With systemd it moves to its own scope, because T3 stops the whole scope it started Claude in. On macOS, and on Linux without systemd, it starts outside T3's process tree and without the `T3CODE_CLAUDE_CLI` variable, because T3 kills everything that carries it.
 - **One Claude per session.** A reopened thread always ends the kept Claude before a new one starts. A keeper that says nothing for 30 seconds is ended by force.
-- **No orphans.** If the keeper dies, its Claude and everything that Claude started go too. Windows uses a job object, Linux and macOS a small watchdog process.
+- **No orphans.** If the keeper dies, its Claude and the commands it is running go too. A program that Claude started as a separate daemon can stay behind. Windows uses a job object, Linux and macOS a small watchdog process.
 - **Deleted threads** are noticed by reading T3's local database. It is opened read-only and never written.
 - **Probes are left alone.** T3 also runs the binary for version and capability checks. Those go straight through.
 
